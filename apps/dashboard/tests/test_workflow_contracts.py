@@ -104,3 +104,19 @@ def test_rbreaker_artifact_workflow_produces_validated_alpaca_artifact() -> None
     )
     assert 'echo "$APCA_API_KEY_ID"' not in workflow
     assert 'echo "$APCA_API_SECRET_KEY"' not in workflow
+
+
+def test_pages_waits_for_current_upload_before_deploying_once() -> None:
+    for name in ("dashboard-report.yml", "deploy-dashboard.yml"):
+        workflow = _read(name)
+        upload = workflow.index("actions/upload-pages-artifact@v5")
+        wait = workflow.index("Wait for Pages artifact", upload)
+        deploy = workflow.index("actions/deploy-pages@v5", wait)
+        assert workflow.count("actions/deploy-pages@v5") == 1
+        assert "actions: read" in workflow
+        assert "steps.pages_upload.outputs.artifact_id" in workflow[wait:deploy]
+        assert "github-pages" in workflow[wait:deploy]
+        assert "GITHUB_RUN_ID" in workflow[wait:deploy]
+        if name == "dashboard-report.yml":
+            step = workflow[wait:deploy].split("run:")[0]
+            assert "steps.mode.outputs.mode == 'authoritative'" in step
