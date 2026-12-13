@@ -203,9 +203,30 @@ jobs:
         run: pnpm --filter wu-t0-dashboard-web build
 
       - name: Upload Dashboard to GitHub Pages
+        id: pages_upload
         uses: actions/upload-pages-artifact@v5
         with:
           path: apps/dashboard/web/dist
+
+      - name: Wait for Pages artifact
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_ID: ${{ steps.pages_upload.outputs.artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$UPLOAD_ID" =~ ^[0-9]+$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages"
+          for delay in 2 4 8 16 30; do
+            sleep "$delay"
+            ids=$(gh api "$endpoint" --jq '.artifacts[] | select(.expired == false) | .id')
+            if [[ "$ids" == "$UPLOAD_ID" ]]; then
+              exit 0
+            fi
+          done
+          echo "::error::Expected exactly one available github-pages artifact with ID $UPLOAD_ID"
+          exit 1
 
       - name: Deploy Dashboard to GitHub Pages
         id: deployment
