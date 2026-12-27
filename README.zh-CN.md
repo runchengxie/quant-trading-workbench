@@ -57,7 +57,7 @@ MARKET_DATA_SERVICE_URL=http://127.0.0.1:8000 \
   --codes sz300246,TSLA.US --json web/public/data.json
 ```
 
-Dashboard 还提供一个 `Agent 组合` 页面，用于查看低频 A 股纸面投资实验的净值、持仓、决策和成交记录。GitHub Actions 每周一至周五定时运行，默认使用 Tushare 获取 ETF 行情。定时规则不读取交易所休市日历，决策日期以最新可用行情输入为准。配置方法和边界见 [Agent 纸面组合实验](docs/agent-paper-portfolio.md)。它不连接券商，也不发送真实订单。
+Dashboard 还提供一个 `Agent 组合` 页面，用于查看低频 A 股纸面投资实验的净值、持仓、决策和成交记录。GitHub Actions 每周一至周五定时运行，默认通过配置的行情接口获取 ETF 价格。定时规则不读取交易所休市日历，决策日期以最新可用行情输入为准。配置方法和边界见 [Agent 纸面组合实验](docs/agent-paper-portfolio.md)。它不连接券商，也不发送真实订单。
 
 行情服务使用 FastAPI，并为 health、ready、quote 和 bars REST endpoint 提供命名的 Pydantic response models。FastAPI 会据此生成 OpenAPI schema。需要给前端 codegen 或其他工具使用时：
 
@@ -87,7 +87,7 @@ uv run python scripts/package_share.py --output /tmp/quant-trading-workbench-sha
 
 ## 当前状态
 
-- M0 至 M4：已完成，包含一次真实 R-Breaker Tushare 快照发布
+- M0 至 M4：已完成，已用真实行情发布一次 R-Breaker 快照
 - M5：代码和 yfinance 历史回退已完成。Redis 7 CI 已覆盖实际读写、单调报价更新、心跳、Pub/Sub 和 collector 写入；生产环境故障恢复与部署 readiness 检查仍待执行
 - M6：authoritative 切换已完成，部署 smoke 检查通过，工作日定时发布已启用。证据和回滚边界见[运行时切换手册](docs/operations/runtime-cutover.md)
 - M6b 已完成：两个旧仓库经过冻结和调用方审计后已归档，旧 Dashboard Worker 路由已关闭。历史 GitHub Pages 页面按用户选择继续公开

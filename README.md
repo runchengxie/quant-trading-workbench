@@ -56,7 +56,7 @@ MARKET_DATA_SERVICE_URL=http://127.0.0.1:8000 \
   --codes sz300246,TSLA.US --json web/public/data.json
 ```
 
-The Dashboard also has an `Agent Portfolio` page for low-frequency A-share paper-investment experiments, including NAV, holdings, decisions, and fills. GitHub Actions schedules the experiment on weekdays (Monday through Friday) at 22:30 UTC and uses Tushare for ETF prices by default. The schedule does not apply an exchange-holiday calendar, and the decision date follows the latest available price input. It does not connect to a broker or send live orders. See [Agent paper-portfolio experiment](docs/agent-paper-portfolio.md) for configuration and boundaries.
+The Dashboard also has an `Agent Portfolio` page for low-frequency A-share paper-investment experiments, including NAV, holdings, decisions, and fills. GitHub Actions schedules the experiment on weekdays (Monday through Friday) at 22:30 UTC and uses the configured ETF price feed by default. The schedule does not apply an exchange-holiday calendar, and the decision date follows the latest available price input. It does not connect to a broker or send live orders. See [Agent paper-portfolio experiment](docs/agent-paper-portfolio.md) for configuration and boundaries.
 
 The market-data service uses FastAPI with named Pydantic response models for the `health`, `ready`, `quote`, and `bars` REST endpoints. FastAPI uses these models to generate the OpenAPI schema. Export it for frontend code generation or other tools with:
 
@@ -85,7 +85,7 @@ To show US instruments on the same page, generate a snapshot with explicit US ti
 
 ## Current status
 
-- M0 through M4 are complete, including one real R-Breaker Tushare snapshot publication.
+- M0 through M4 are complete, including one published R-Breaker snapshot using real market data.
 - M5 code and the yfinance historical fallback are complete. Redis 7 CI covers integration reads/writes, monotonic quote updates, heartbeats, Pub/Sub, and collector writes; production failure recovery and deployment-readiness checks remain pending.
 - M6 authoritative cutover completed with a successful deployment smoke check, and the weekday schedule is active. See the [runtime cutover runbook](docs/operations/runtime-cutover.md) for the evidence and rollback boundary.
 - M6b is complete: both legacy repositories are frozen and archived after caller audits, and the old Dashboard Worker routes are disabled. The historical GitHub Pages site remains public by choice.
