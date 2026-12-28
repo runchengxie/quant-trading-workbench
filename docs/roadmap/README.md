@@ -42,9 +42,9 @@
 - cross-repository research artifact token gate
 - 静态资产校验、部署检查、前端测试、Python 测试和 foundation check
 
-## 下一阶段
+## 发布记录与待验收事项
 
-### M4：真实多策略发布
+### M4：真实多策略发布（已完成）
 
 R-Breaker 生产发布代码链路已经进入 `main`，目标保持为所有策略通过明确 target 发布，不允许一个策略覆盖另一个策略的静态文件。
 
@@ -76,7 +76,7 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 2. generator 产出 generic snapshot 并记录 producer run id 与 input hash。
 3. publisher 校验 schema、strategy identity、quality 和 provenance，并只修改 `rbreaker-research.json`。
 4. 原始 minute bars 不进入 Git。
-5. 真实发布证据已记录在 [`rbreaker-publication-verification-note.md`](../superpowers/specs/2026-08-27-rbreaker-publication-verification-note.md)。
+5. [2026-08-27 发布快照](https://github.com/runchengxie/quant-trading-workbench/blob/4ae42ad15ce42df15af8123f817f1b2fd42351e3/apps/dashboard/web/public/rbreaker-research.json)记录了 Tushare 来源、运行标识及输入摘要。发布前的检查要求见 [`rbreaker-publication-verification-note.md`](../superpowers/specs/2026-08-27-rbreaker-publication-verification-note.md)，该说明本身没有记录检查通过。
 
 ### M5：完成实时行情运行时
 
@@ -95,7 +95,7 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 - Redis latest state、fixed-channel Pub/Sub、collector heartbeat、finite heartbeat TTL
 - Redis-side 原子 monotonic quote write 与 subscription failure cleanup
 
-代码已收口，但以下事项仍未完成：
+2026-12-28 核对。`apps/market-data-service/tests/test_app.py` 覆盖 Redis 不可用时返回 503、恢复就绪和 WebSocket 客户端重连，`test_collector.py` 覆盖模拟行情流中断后的重连。`apps/dashboard/web/src/liveQuote.test.mjs` 检查前端报价处理。以下场景仍需跨进程和部署环境的验收记录。
 
 1. **真实环境故障恢复验证**：Redis 7 CI 已覆盖读写、单调报价更新、心跳、Pub/Sub 和同步 collector 写入；仍需在集成环境覆盖 Redis loss、provider loss、reconnect、stale 和静态 fallback。
 2. **readiness 运行验证**：确认 API alive、Redis unavailable、collector stale 和 upstream stale 在部署环境中返回正确状态。
@@ -105,6 +105,10 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 静态 `data.json` 在 M5 完整稳定前继续是安全 fallback。
 
 仓库内的静态 `data.json` 也承担公开 demo 的基础数据。当前快照包含宝莱特和 TSLA，数据允许滞后于最新交易日，但页面功能应保持可演示。Worker 不会在浏览器端自动调用 yfinance 或 Alpaca，更新数据需要重新生成快照并部署。
+
+### 组合回放（独立于行情部署）
+
+`packages/niu-men-line-strategy/src/niu_men_line_strategy/portfolio.py` 的 `run_portfolio_backtest` 维护共享现金和单标的风险上限。同包 `tests/test_portfolio.py` 覆盖次日开盘、涨停阻买和买入佣金。下次改动时，固定信号、行情和初始资金，用支持相同约束的引擎对照逐笔成交、费用、现金和持仓。信号与风险上限由策略维护。未解释差异、未验证调用方和恢复路径前，保留本地回放。
 
 ### M6：runtime cutover 已完成
 
