@@ -58,4 +58,6 @@ WS /v1/stream?symbols=AAPL,MSFT
 
 连接建立后，服务发送请求标的的最新报价和后续变化。连接断开后，Dashboard 负责重连并回退到静态价格。
 
+使用 Redis 时，即使收不到新成交，现有报价过期时也会推送 `stale`。Redis 订阅中断时，服务以 `1013` 关闭连接。重连会重新读取最新快照，期间遗漏的逐笔更新不会补发。就绪检查失败原因见[运行配置](runtime.md#如何判断故障)。
+
 浏览器可以通过 Dashboard 配置的服务 origin 访问行情 REST API 和 WebSocket，但不能直接访问 Alpaca 或 Redis。跨 origin REST 访问必须把 Dashboard origin 显式加入 `MARKET_DATA_CORS_ORIGINS`；服务拒绝通配符 `*`。

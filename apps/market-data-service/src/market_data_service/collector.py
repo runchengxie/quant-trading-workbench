@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Awaitable
 from datetime import UTC, datetime
 from inspect import isawaitable
 from typing import Any, Protocol
@@ -54,8 +53,7 @@ class AlpacaCollector:
         self._heartbeat_sink = heartbeat_sink
         self._reconnect_delay_seconds = reconnect_delay_seconds
         self._stop_event = threading.Event()
-        self._success_count = 0
-        self._failure_count = 0
+        self._last_success_at: datetime | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -64,23 +62,28 @@ class AlpacaCollector:
         stream = self._provider.create_stream()
 
         async def handle_trade(trade) -> None:
-            quote = quote_from_trade(trade, status=self._provider.quote_status)
+            accepted = False
             try:
-                result = self._store.put_quote(quote) if hasattr(self._store, "put_quote") else self._store.put(quote)
-                if isinstance(result, Awaitable) or isawaitable(result):
-                    await result
-                self._success_count += 1
-            except Exception:
-                self._failure_count += 1
-                raise
+                quote = quote_from_trade(trade, status=self._provider.quote_status)
+                if hasattr(self._store, "put_quote"):
+                    result = self._store.put_quote(quote)
+                else:
+                    result = self._store.put(quote)
+                if isawaitable(result):
+                    result = await result
+                # The in-memory sink returns None. Redis explicitly rejects older trades.
+                accepted = result is not False
             finally:
                 if self._heartbeat_sink is not None:
+                    now = datetime.now(UTC)
+                    if accepted:
+                        self._last_success_at = now
                     self._heartbeat_sink.write_heartbeat(
                         CollectorHeartbeat(
-                            loop_at=datetime.now(UTC),
-                            last_success_at=datetime.now(UTC) if self._success_count else None,
-                            success_count=self._success_count,
-                            failure_count=self._failure_count,
+                            loop_at=now,
+                            last_success_at=self._last_success_at,
+                            success_count=int(accepted),
+                            failure_count=int(not accepted),
                         )
                     )
 

@@ -1,7 +1,10 @@
+import asyncio
 import threading
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
+
+import pytest
 
 from market_data_service.collector import AlpacaCollector
 from market_data_service.contracts import Freshness, QuoteStatus
@@ -99,6 +102,40 @@ def test_collector_records_failed_store_write_in_heartbeat() -> None:
     assert heartbeat.values[0].success_count == 0
     assert heartbeat.values[0].failure_count == 1
     collector.stop()
+
+
+def test_failure_or_rejected_trade_does_not_refresh_last_success():
+    stream = FakeStream()
+    writes = []
+    store = SimpleNamespace(put_quote=lambda quote: True, write_heartbeat=writes.append)
+    collector = AlpacaCollector(FakeProvider(stream), store, heartbeat_sink=store)
+    collector.start()
+    try:
+        trade = SimpleNamespace(symbol="AAPL", price=201.25, timestamp=datetime.now(UTC))
+        asyncio.run(stream.handler(trade))
+        first = writes[-1]
+        assert first.last_success_at is not None
+
+        def fail(quote):
+            raise ConnectionError("store unavailable")
+
+        store.put_quote = fail
+        with pytest.raises(ConnectionError):
+            asyncio.run(stream.handler(trade))
+        failed = writes[-1]
+        assert failed.last_success_at == first.last_success_at
+        assert failed.failure_count == 1
+
+        async def reject(quote):
+            return False
+
+        store.put_quote = reject
+        asyncio.run(stream.handler(trade))
+        assert writes[-1].last_success_at == first.last_success_at
+        assert writes[-1].success_count == failed.success_count
+        assert len(writes) == 3
+    finally:
+        collector.stop()
 
 
 def test_collector_can_start_again_after_stop() -> None:

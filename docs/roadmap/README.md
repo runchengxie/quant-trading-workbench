@@ -95,12 +95,12 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 - Redis latest state、fixed-channel Pub/Sub、collector heartbeat、finite heartbeat TTL
 - Redis-side 原子 monotonic quote write 与 subscription failure cleanup
 
-2026-12-28 核对。`apps/market-data-service/tests/test_app.py` 覆盖 Redis 不可用时返回 503、恢复就绪和 WebSocket 客户端重连，`test_collector.py` 覆盖模拟行情流中断后的重连。`apps/dashboard/web/src/liveQuote.test.mjs` 检查前端报价处理。以下场景仍需跨进程和部署环境的验收记录。
+2026 年 12 月 29 日完成[本地分进程核验](../../apps/market-data-service/docs/runtime.md#本地核验与剩余工作)。模拟采集器和 API 使用不同进程，连接独立的 Redis 7 实例。验证了首次快照、行情过期推送、采集器重新订阅、Redis 停止与重启、客户端重连及断线后释放订阅。前端价格函数在收到过期报价时回到静态价格。
 
-1. **真实环境故障恢复验证**：Redis 7 CI 已覆盖读写、单调报价更新、心跳、Pub/Sub 和同步 collector 写入；仍需在集成环境覆盖 Redis loss、provider loss、reconnect、stale 和静态 fallback。
-2. **readiness 运行验证**：确认 API alive、Redis unavailable、collector stale 和 upstream stale 在部署环境中返回正确状态。
-3. **WebSocket Redis 验证**：确认 Redis snapshot bootstrap、Pub/Sub 更新、断线清理和重连行为。
-4. **进程边界**：核对采集器和 API 分进程运行时的连接、心跳与恢复。使用独立 Redis 客户端不能证明已分进程部署。
+部署环境还需逐项验收。
+
+1. 核实实际采集器与 API 进程、各自的连接和心跳配置，检查监控能区分 Redis 不可用、心跳过期和近期采集失败。
+2. 在获准的集成环境核验真实行情源断线、恢复、交易时段和休市状态。核实浏览器经部署网络收到过期标记、切回静态价格并能重新订阅。
 
 静态 `data.json` 在 M5 完整稳定前继续是安全 fallback。
 
