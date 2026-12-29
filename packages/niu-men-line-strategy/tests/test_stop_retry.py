@@ -81,3 +81,39 @@ def test_fresh_trigger_uses_stop_or_worse_open(portfolio, opening, expected):
     assert trade.exit_time == frame.index[2]
     assert trade.exit_price == expected
     assert result.metrics["blocked_exit_day_count"] == 0
+
+
+@pytest.mark.parametrize(("blocked_again", "exit_price"), [(False, 98.0), (True, 89.0)])
+def test_portfolio_holds_the_stop_across_a_missing_bar(blocked_again, exit_price):
+    # A cannot sell on the third day and has no fourth bar. B exits on that day.
+    a = _bars([100.0, 100.0, 90.0, 90.0, 81.0 if blocked_again else 98.0, exit_price])
+    b = _bars([100.0, 100.0, 100.0, 104.0, 104.0, 104.0])
+    a.loc[a.index[2], "down_limit"] = 90.0
+    if blocked_again:
+        a.loc[a.index[4], "down_limit"] = 81.0
+    b.loc[b.index[2], "exit_signal"] = True
+    result = run_portfolio_backtest(
+        {"A": a.drop(a.index[3]), "B": b},
+        BacktestConfig(
+            initial_cash=100_000,
+            max_position_weight=0.61,
+            risk_fraction=0.2,
+            lot_size=100,
+            commission_bps=10,
+        ),
+    )
+    ordinary, retry = result.trades
+    assert ordinary.symbol == "B"
+    assert ordinary.units == 300
+    assert ordinary.exit_time == b.index[3]
+    assert retry.symbol == "A"
+    assert retry.units == 600
+    assert retry.exit_reason == "protective_stop"
+    assert retry.exit_time == a.index[5 if blocked_again else 4]
+    assert retry.exit_price == exit_price
+    assert result.metrics["blocked_exit_day_count"] == 1 + int(blocked_again)
+    curve = result.equity_curve
+    assert curve.cash.iloc[3] == pytest.approx(41_078.80, abs=1e-8)
+    assert curve.equity.iloc[3] == pytest.approx(95_078.80, abs=1e-8)
+    final = 94_425.40 if blocked_again else 99_820.00
+    assert curve.cash.iloc[-1] == pytest.approx(final, abs=1e-8)
