@@ -44,10 +44,13 @@ def study(tmp_path, monkeypatch):
         tmp_path / "context.parquet"
     )
 
-    def run(symbols, *, reuse=True, variant=BASE):
+    def run(symbols, *, reuse=True, variant=BASE, remove_after=None):
         pd.DataFrame({"symbol": symbols, "trade_date": "20241231", "selected": 1}).to_csv(
             tmp_path / "pool.csv", index=False
         )
+        if remove_after is not None:
+            with (tmp_path / "pool.csv").open("a", encoding="utf-8") as file:
+                file.write(f"C,{remove_after:%Y%m%d},1\n")
         args = [
             str(RUNNER),
             "--daily-clean-root",
@@ -146,3 +149,12 @@ def test_explicit_empty_variant_list_is_invalid(study):
     _, run = study
     with pytest.raises(ValueError, match="at least one"):
         run(["B"], variant=" , ")
+
+
+def test_old_signals_on_excluded_dates_require_a_rebuild(study):
+    cache, run = study
+    old = _cache(cache, "B")
+    saved = old.read_bytes()
+    with pytest.raises(ValueError, match=r"outside.*universe"):
+        run(["B"], remove_after=DAYS[2])
+    assert old.read_bytes() == saved
