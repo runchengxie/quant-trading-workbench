@@ -1,5 +1,7 @@
 # Trading Dashboard 迁移路线图
 
+本页保留迁移时的方案和实施记录。当前阶段与验收进度见[项目路线图](../roadmap/README.md)，部署与回滚见[运行切换手册](../operations/runtime-cutover.md)。
+
 Trading Dashboard 采用分阶段迁移方式，每个阶段都应通过独立 PR 审查，避免把历史导入、包结构调整、运行时切换和发布流程混成一次难以回滚的大改动。
 
 ## M0：monorepo 基础
@@ -37,7 +39,7 @@ Trading Dashboard 采用分阶段迁移方式，每个阶段都应通过独立 P
 
 ## M2：共享契约抽取
 
-计划把研究快照的共享资产逐步迁移到：
+当时计划把研究快照的共享资产逐步迁移到以下位置。
 
 ```text
 packages/research-core/
@@ -66,7 +68,7 @@ niu_men.research_snapshot.v2
 
 ## M3：Python 包和运行时收敛
 
-这一阶段计划进一步明确包依赖和运行入口，例如：
+这一阶段原计划明确以下包依赖和运行入口。
 
 ```text
 apps/dashboard -> packages/research-core
@@ -91,14 +93,12 @@ Dashboard 当前使用 `src/trading_research/` 包结构。R-Breaker 的历史�
 
 ## 当前权威边界
 
-截至当前状态：
+迁移后的职责分工如下。
 
 - Dashboard 代码、测试、Web 构建和 Workers 部署由本 monorepo 维护
 - Niu Men 研究代码、producer 和快照发布流程由本仓库维护；旧 `niu-men-line-strategy` 仓库已归档，只保留历史回溯资料
 - `research-workspace`、`market-data-platform`、`etf-minute-fetcher` 继续作为外部基础设施，当前仓库没有 Git submodule
-- Dashboard 快照实验的 runtime cutover 已完成；M5 实时行情服务仍有独立的真实环境故障恢复和部署验收
-
-实时行情的现状和建设路线见 [行情与图表导出能力](../capabilities/market-data-and-chart-export.md)。图表 PNG 导出和行情服务代码已经实现，Redis runtime 和生产验证仍在 M5。
+- Dashboard 快照切换和实时行情恢复分别验收。行情服务的配置方式见[行情与图表导出能力](../capabilities/market-data-and-chart-export.md)。
 
 ## 最近完成的维护
 
@@ -110,10 +110,12 @@ PR #7 已于 2026 年 8 月 26 日合并到 `main`，合并提交为 `7bd3740`�
 
 ## 参考文档
 
+以下计划记录当时的实施步骤，不能用来确定剩余任务或证明验收通过。
+
 - [monorepo 设计](../superpowers/specs/2026-08-26-trading-research-dashboard-monorepo-design.md)
 - [根级基础实施计划](../superpowers/plans/2026-08-26-monorepo-foundation.md)
 - [Dashboard 导入记录](dashboard-import.md)
 - [Niu Men 导入记录](niu-men-import.md)
 - [Niu Men M1 实施计划](../superpowers/plans/2026-08-26-m1-niu-men-import.md)
 - [首次导入源 commit](source-commits.md)
-- [当前维护加固计划](../superpowers/plans/2026-08-26-maintenance-hardening.md)
+- [2026-08-26 维护加固计划](../superpowers/plans/2026-08-26-maintenance-hardening.md)
