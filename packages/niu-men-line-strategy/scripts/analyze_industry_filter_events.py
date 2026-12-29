@@ -244,9 +244,7 @@ def main() -> None:
             ]
         )
     evaluated = sum(result["status"] == "evaluated" for result in results)
-    skipped = Counter(
-        result["skip_reason"] for result in results if result["status"] == "skipped"
-    )
+    skipped = Counter(result["skip_reason"] for result in results if result["status"] == "skipped")
     stem = f"niu_men_industry_filter_events_{args.mapping_confidence}_{args.generated_at}"
     events.to_csv(args.report_dir / f"{stem}.csv", index=False)
     summary_rows: list[dict[str, Any]] = []

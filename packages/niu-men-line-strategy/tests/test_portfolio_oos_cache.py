@@ -114,6 +114,37 @@ def test_skipped_symbols_cannot_generate_trades_from_previous_files(study, reuse
     assert old.read_bytes() == saved
 
 
+def test_reuse_cannot_revive_a_file_skipped_by_the_last_preparation(study):
+    cache, run = study
+    old = _cache(cache, "B")
+    saved = old.read_bytes()
+    assert run(["B"], reuse=False)["coverage"]["evaluated_symbols"] == 0
+    result = run(["B"])
+    assert result["coverage"]["evaluated_symbols"] == 0
+    assert result["coverage"]["skip_reasons"] == {"cache_not_prepared": 1}
+    assert not Path(result["outputs"]["trades"]).read_bytes().strip()
+    assert old.read_bytes() == saved
+
+
+def test_interrupted_cache_preparation_fails_closed(study):
+    cache, run = study
+    _cache(cache, "B")
+    (cache / "prepared_symbols.json").write_text("null", encoding="utf-8")
+    with pytest.raises(ValueError, match="incomplete"):
+        run(["B"])
+
+
+def test_reuse_requires_original_symbol_even_when_filenames_match(study):
+    cache, run = study
+    _cache(cache, "A_B")
+    (cache / "prepared_symbols.json").write_text('["A+B"]', encoding="utf-8")
+    report = run(["A_B"])
+    assert report["coverage"]["evaluated_symbols"] == 0
+    assert report["coverage"]["skip_reasons"] == {"cache_not_prepared": 1}
+    report = run(["A+B"])
+    assert set(pd.read_csv(report["outputs"]["trades"]).symbol) == {"A+B"}
+
+
 def test_benchmark_works_without_default_signals(study):
     cache, run = study
     variant = "simple_20_day_breakout"
