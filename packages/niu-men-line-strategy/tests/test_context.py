@@ -74,6 +74,20 @@ def test_pit_snapshot_becomes_eligible_on_following_bar() -> None:
     assert result["pit_eligible"].tolist() == [False, True, True]
 
 
+def test_public_helper_observes_omissions_and_explicit_removals() -> None:
+    bars = pd.DataFrame(index=pd.to_datetime(["20250131", "20250203", "20250228", "20250303"]))
+    snapshots = pd.DataFrame(
+        {
+            "trade_date": pd.to_datetime(["20250228", "20250131", "20250131", "20250228"]),
+            "symbol": ["B", "A", "C", "C"],
+            "selected": [1, 1, 1, 0],
+        }
+    )
+    for symbol in ("A", "C"):
+        result = attach_point_in_time_eligibility(bars, symbol=symbol, universe=snapshots)
+        assert result.pit_eligible.tolist() == [False, True, True, False]
+
+
 def test_pit_eligibility_is_false_without_a_selected_snapshot() -> None:
     data = pd.DataFrame(index=pd.date_range("2024-01-31", periods=2, freq="D"))
     universe = pd.DataFrame(
