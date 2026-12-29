@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any, Protocol, Self
 
-from .contracts import Quote, QuoteStatus
+from .contracts import Freshness, Quote, QuoteStatus
 from .freshness import classify_freshness
 from .state import QuoteState
 from .symbols import normalize_symbol
@@ -159,6 +159,9 @@ def _decode_heartbeat(raw: str | bytes) -> CollectorHeartbeat:
         payload = json.loads(text)
         if not isinstance(payload, dict):
             raise ValueError("heartbeat payload must be an object")
+        for name in ("successCount", "failureCount"):
+            if type(payload[name]) is not int:
+                raise ValueError(f"{name} must be an integer")
         last_success_raw = payload["lastSuccessAt"]
         last_success_at = (
             None
@@ -168,8 +171,8 @@ def _decode_heartbeat(raw: str | bytes) -> CollectorHeartbeat:
         return CollectorHeartbeat(
             loop_at=_parse_timestamp(payload["loopAt"], field="loopAt"),
             last_success_at=last_success_at,
-            success_count=int(payload["successCount"]),
-            failure_count=int(payload["failureCount"]),
+            success_count=payload["successCount"],
+            failure_count=payload["failureCount"],
         )
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError("invalid Redis collector heartbeat payload") from exc
@@ -302,6 +305,41 @@ class RedisQuoteStore:
         if raw is None:
             return None
         return _decode_heartbeat(raw)
+
+    async def heartbeat_issue(self, *, now: datetime | None = None) -> str | None:
+        """Separate a stalled collector from a loop still reporting failed writes."""
+        # Read the clock after the GET in case a heartbeat arrives in flight.
+        try:
+            heartbeat = await self.get_heartbeat()
+        except ValueError:
+            return "collector_stale"
+        observed = now or datetime.now(UTC)
+        if (
+            heartbeat is None
+            or classify_freshness(
+                heartbeat.loop_at, now=observed, max_age=self._heartbeat_ttl_seconds
+            )
+            != Freshness.CURRENT
+        ):
+            return "collector_stale"
+        if (
+            classify_freshness(
+                heartbeat.last_success_at,
+                now=observed,
+                max_age=max(2 * self._max_age_seconds, self._heartbeat_ttl_seconds),
+            )
+            != Freshness.CURRENT
+        ):
+            return "upstream_stale"
+        return None
+
+    def next_freshness_change(self, state: QuoteState) -> datetime | None:
+        """A quiet upstream sends no Pub/Sub events when the last trade expires."""
+        if state.freshness == Freshness.UNKNOWN:
+            return state.quote.timestamp
+        if state.freshness == Freshness.CURRENT:
+            return state.quote.timestamp + timedelta(seconds=self._max_age_seconds, microseconds=1)
+        return None
 
 
 class SyncRedisQuoteStore:

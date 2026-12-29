@@ -61,15 +61,69 @@ async def _get_quote(store: object, symbol: str, *, now: datetime) -> QuoteState
     return result
 
 
+async def _wait_for_disconnect(websocket: WebSocket) -> None:
+    while (await websocket.receive())["type"] != "websocket.disconnect":
+        # This is a server-push stream. Client commands are not supported.
+        pass
+
+
+async def _stream_redis_quotes(
+    websocket: WebSocket, store: RedisQuoteStore, symbols: list[str]
+) -> None:
+    deadlines: dict[str, datetime] = {}
+
+    async def send_latest(symbol: str) -> None:
+        deadlines.pop(symbol, None)
+        state = await store.get_quote(symbol)
+        if state is None:
+            return
+        await websocket.send_json(_quote_payload(state))
+        if (deadline := store.next_freshness_change(state)) is not None:
+            deadlines[symbol] = deadline
+
+    async with store.subscribe_quotes(symbols) as subscription:
+        disconnected = asyncio.create_task(_wait_for_disconnect(websocket))
+        events = aiter(subscription)
+        update = asyncio.create_task(anext(events))
+        try:
+            for symbol in symbols:
+                await send_latest(symbol)
+            while True:
+                timeout = None
+                if deadlines:
+                    timeout = max(0, (min(deadlines.values()) - datetime.now(UTC)).total_seconds())
+                done, _ = await asyncio.wait(
+                    {update, disconnected}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                )
+                if disconnected in done:
+                    disconnected.result()
+                    return
+                if update in done:
+                    quote = update.result()
+                    update = asyncio.create_task(anext(events))
+                    await send_latest(quote.symbol)
+                now = datetime.now(UTC)
+                for symbol, deadline in list(deadlines.items()):
+                    if deadline <= now:
+                        await send_latest(symbol)
+        finally:
+            update.cancel()
+            disconnected.cancel()
+            await asyncio.gather(update, disconnected, return_exceptions=True)
+
+
 def create_app(
     *,
     store: object | None = None,
     collector: AlpacaCollector | None = None,
     historical_provider: HistoricalMarketDataProvider | None = None,
     redis_client: object | None = None,
+    require_collector_heartbeat: bool = False,
     cors_origins: tuple[str, ...] = (),
 ) -> FastAPI:
     quote_store = store or QuoteStore()
+    if require_collector_heartbeat and not isinstance(quote_store, RedisQuoteStore):
+        raise ValueError("A required collector heartbeat needs a Redis store")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -123,16 +177,17 @@ def create_app(
             except Exception:
                 redis_status = "unavailable"
         collector_status = "disabled"
-        if collector is not None:
+        issue = None
+        if collector is not None or require_collector_heartbeat:
             collector_status = "configured"
             if isinstance(quote_store, RedisQuoteStore):
-                try:
-                    heartbeat = await quote_store.get_heartbeat()
-                except RedisError:
-                    redis_status = "unavailable"
-                    collector_status = "stale"
-                else:
-                    collector_status = "healthy" if heartbeat is not None else "stale"
+                issue = "collector_stale"
+                if redis_status != "unavailable":
+                    try:
+                        issue = await quote_store.heartbeat_issue()
+                    except RedisError:
+                        redis_status = "unavailable"
+                collector_status = "stale" if issue else "healthy"
         ready = redis_status in {"ok", "disabled"} and collector_status in {
             "configured",
             "healthy",
@@ -140,6 +195,9 @@ def create_app(
         }
         if not ready:
             response.status_code = 503
+            response.headers["X-Market-Data-Reason"] = (
+                "redis_unavailable" if redis_status == "unavailable" else issue or "collector_stale"
+            )
         return {
             "status": "ready" if ready else "not_ready",
             "redis": redis_status,
@@ -210,17 +268,12 @@ def create_app(
         await websocket.accept()
         if isinstance(quote_store, RedisQuoteStore):
             try:
-                async with quote_store.subscribe_quotes(requested) as subscription:
-                    for symbol in requested:
-                        state = await quote_store.get_quote(symbol, now=datetime.now(UTC))
-                        if state is not None:
-                            await websocket.send_json(_quote_payload(state))
-                    async for quote in subscription:
-                        state = await quote_store.get_quote(quote.symbol, now=datetime.now(UTC))
-                        if state is not None:
-                            await websocket.send_json(_quote_payload(state))
+                await _stream_redis_quotes(websocket, quote_store, requested)
             except WebSocketDisconnect:
                 return
+            except (RedisError, StopAsyncIteration):
+                # The next connection obtains a fresh snapshot before resuming updates.
+                await websocket.close(code=1013)
             return
         last_sent: dict[str, tuple[str, str]] = {}
         try:
@@ -256,8 +309,11 @@ def create_app_from_env() -> FastAPI:
         store = RedisQuoteStore(
             cast(Any, redis_client),
             max_age_seconds=service_config.quote_max_age_seconds,
+            heartbeat_ttl_seconds=service_config.heartbeat_ttl_seconds,
         )
-        collector_store = SyncRedisQuoteStore(sync_redis)
+        collector_store = SyncRedisQuoteStore(
+            sync_redis, heartbeat_ttl_seconds=service_config.heartbeat_ttl_seconds
+        )
 
     api_key = os.getenv("APCA_API_KEY_ID", "").strip()
     secret_key = os.getenv("APCA_API_SECRET_KEY", "").strip()
@@ -295,6 +351,7 @@ def create_app_from_env() -> FastAPI:
         historical_provider=historical_provider,
         redis_client=redis_client,
         cors_origins=service_config.cors_origins,
+        require_collector_heartbeat=service_config.require_collector_heartbeat,
     )
 
 

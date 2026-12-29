@@ -28,6 +28,8 @@ class ServiceConfig:
     quote_max_age_seconds: int = 15
     symbols: tuple[str, ...] = ("sz300246",)
     cors_origins: tuple[str, ...] = ()
+    heartbeat_ttl_seconds: int = 30
+    require_collector_heartbeat: bool = False
 
     @classmethod
     def from_env(cls) -> ServiceConfig:
@@ -38,6 +40,16 @@ class ServiceConfig:
         max_age = int(os.getenv("MARKET_DATA_QUOTE_MAX_AGE_SECONDS", "15"))
         if max_age <= 0:
             raise ValueError("MARKET_DATA_QUOTE_MAX_AGE_SECONDS must be positive")
+
+        try:
+            heartbeat_ttl = int(os.getenv("REDIS_HEARTBEAT_TTL_SECONDS", "30"))
+        except ValueError:
+            raise ValueError("REDIS_HEARTBEAT_TTL_SECONDS must be a positive integer") from None
+        if heartbeat_ttl <= 0:
+            raise ValueError("REDIS_HEARTBEAT_TTL_SECONDS must be positive")
+        required = os.getenv("MARKET_DATA_REQUIRE_COLLECTOR_HEARTBEAT", "false").strip().lower()
+        if required not in {"true", "false"}:
+            raise ValueError("MARKET_DATA_REQUIRE_COLLECTOR_HEARTBEAT must be true or false")
 
         raw_cors_origins = os.getenv("MARKET_DATA_CORS_ORIGINS", "")
         cors_origins = tuple(
@@ -51,6 +63,8 @@ class ServiceConfig:
             quote_max_age_seconds=max_age,
             symbols=symbols,
             cors_origins=cors_origins,
+            heartbeat_ttl_seconds=heartbeat_ttl,
+            require_collector_heartbeat=required == "true",
         )
 
 

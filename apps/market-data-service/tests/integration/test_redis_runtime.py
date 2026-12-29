@@ -6,6 +6,7 @@ import pytest
 import redis
 import redis.asyncio as redis_asyncio
 
+from market_data_service import redis_state
 from market_data_service.contracts import Quote
 from market_data_service.redis_state import (
     CollectorHeartbeat,
@@ -25,7 +26,6 @@ def test_real_redis_runtime_roundtrip_and_pubsub() -> None:
 
     async def scenario() -> None:
         client = redis_asyncio.from_url(REDIS_URL, decode_responses=True)
-        await client.flushdb()
         try:
             store = RedisQuoteStore(client, max_age_seconds=15)
             timestamp = datetime.now(UTC).replace(microsecond=0)
@@ -43,23 +43,18 @@ def test_real_redis_runtime_roundtrip_and_pubsub() -> None:
             await store.write_heartbeat(heartbeat)
             assert await store.get_heartbeat() == heartbeat
 
-            received = asyncio.create_task(_receive_quote(store))
-            await asyncio.sleep(0.05)
-            await store.publish_quote(Quote("AAPL.US", 202.0, timestamp, "integration"))
-            published = await asyncio.wait_for(received, timeout=2)
+            async with store.subscribe_quotes(["AAPL.US"]) as subscription:
+                async with asyncio.timeout(2):
+                    while (await client.pubsub_numsub(redis_state.QUOTE_CHANNEL))[0][1] != 1:
+                        await asyncio.sleep(0.01)
+                    await store.publish_quote(Quote("AAPL.US", 202.0, timestamp, "integration"))
+                    published = await anext(aiter(subscription))
             assert published.price == 202.0
         finally:
-            await client.flushdb()
+            await client.delete(redis_state.quote_key("AAPL.US"), redis_state.HEARTBEAT_KEY)
             await client.aclose()
 
     asyncio.run(scenario())
-
-
-async def _receive_quote(store: RedisQuoteStore) -> Quote:
-    async with store.subscribe_quotes(["AAPL.US"]) as subscription:
-        async for quote in subscription:
-            return quote
-    raise AssertionError("subscription ended before receiving a quote")
 
 
 def test_real_sync_collector_sink_writes_to_redis() -> None:
@@ -67,7 +62,6 @@ def test_real_sync_collector_sink_writes_to_redis() -> None:
 
     async def scenario() -> None:
         async_client = redis_asyncio.from_url(REDIS_URL, decode_responses=True)
-        await async_client.flushdb()
         sync_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
         try:
             sink = SyncRedisQuoteStore(sync_client)
@@ -79,7 +73,7 @@ def test_real_sync_collector_sink_writes_to_redis() -> None:
             assert state.quote.price == 410.0
         finally:
             sync_client.close()
-            await async_client.flushdb()
+            await async_client.delete(redis_state.quote_key("MSFT.US"))
             await async_client.aclose()
 
     asyncio.run(scenario())
