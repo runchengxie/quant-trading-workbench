@@ -193,7 +193,6 @@ def _reuse_cached_symbols(
 ) -> list[dict[str, Any]]:
     """Reuse a previously completed cache after checking its signal columns."""
 
-    cache_files = {path.stem: path for path in cache_dir.glob("*.parquet")}
     required = {
         "date",
         "open",
@@ -210,8 +209,8 @@ def _reuse_cached_symbols(
     )
     prepared: list[dict[str, Any]] = []
     for symbol in symbols:
-        path = cache_files.get(_safe_symbol(symbol))
-        if path is None:
+        path = cache_dir / f"{_safe_symbol(symbol)}.parquet"
+        if not path.is_file():
             prepared.append(_skip(symbol, "cache_missing"))
             continue
         columns = set(pq.ParquetFile(path).schema.names)
@@ -299,17 +298,17 @@ def _trade_rows(
     ]
 
 
-def _read_cache_frame(path: Path) -> tuple[str, pd.DataFrame]:
+def _read_cache_frame(path: Path) -> pd.DataFrame:
     frame = pd.read_parquet(path)
     frame["date"] = pd.to_datetime(frame["date"])
-    return path.stem, frame.set_index("date").sort_index()
+    return frame.set_index("date").sort_index()
 
 
-def _load_cache_frames(cache_files: list[Path]) -> dict[str, pd.DataFrame]:
-    """Load each cached symbol once so variants reuse the same input bars."""
-
+def _load_cache_frames(cache_files: dict[str, Path]) -> dict[str, pd.DataFrame]:
+    """Keep the original symbols and read only this run's accepted files."""
     with ThreadPoolExecutor(max_workers=8) as pool:
-        return dict(pool.map(_read_cache_frame, cache_files))
+        frames = pool.map(_read_cache_frame, cache_files.values())
+        return dict(zip(cache_files, frames, strict=True))
 
 
 def _load_fold_frames(
@@ -386,10 +385,12 @@ def main() -> None:
     )
     reset_values = _parse_reset_bars_neighborhood(args.reset_bars_neighborhood)
     variants = _portfolio_variants(reset_values)
-    if args.variants:
+    if args.variants is not None:
         requested_variants = tuple(
             value.strip() for value in args.variants.split(",") if value.strip()
         )
+        if not requested_variants:
+            raise ValueError("select at least one portfolio variant")
         unknown = sorted(set(requested_variants).difference(variants))
         if unknown:
             raise ValueError(f"unknown portfolio variants: {', '.join(unknown)}")
@@ -419,6 +420,9 @@ def main() -> None:
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
     symbols = _requested_symbols(universe)
+    # Reject ambiguous names before parallel preparation can overwrite another asset.
+    if len({_safe_symbol(symbol).casefold() for symbol in symbols}) != len(symbols):
+        raise ValueError("cache name collision between requested symbols")
     backtest_config = BacktestConfig(
         commission_bps=args.commission_bps,
         slippage_bps=args.slippage_bps,
@@ -468,15 +472,17 @@ def main() -> None:
 
     evaluated = [row for row in prepared if row["status"] == "evaluated"]
     skipped = [row for row in prepared if row["status"] == "skipped"]
-    cache_files = sorted(cache_dir.glob("*.parquet"))
+    cache_files = {row["symbol"]: cache_dir / row["cache_file"] for row in evaluated}
     market_stages = _load_market_stages(args.market_benchmark)
     cache_frames = _load_cache_frames(cache_files)
+    # Buy-and-hold ignores signals. Its frame contract still needs signal columns.
+    benchmark_source = next(iter(variants))
     fold_rows: list[dict[str, Any]] = []
     trade_rows: list[dict[str, Any]] = []
     equity_rows: list[dict[str, Any]] = []
     for fold_id, fold in enumerate(folds):
         market_stage = _stage_for_fold(market_stages, fold.test_start)
-        base_frames = _load_fold_frames(cache_frames, "nml_baseline", fold, require_entry=False)
+        base_frames = _load_fold_frames(cache_frames, benchmark_source, fold, require_entry=False)
         if base_frames:
             result = run_equal_weight_buy_and_hold(base_frames, backtest_config)
             fold_rows.append(
