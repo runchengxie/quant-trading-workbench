@@ -33,6 +33,7 @@ from niu_men_line_strategy.oos_support import (
 from niu_men_line_strategy.oos_support import (
     join_context as _join_context,
 )
+from niu_men_line_strategy.oos_support import load_monthly_universe
 from niu_men_line_strategy.oos_support import (
     parse_reset_bars_neighborhood as _parse_reset_bars_neighborhood,
 )
@@ -311,6 +312,18 @@ def _load_cache_frames(cache_files: dict[str, Path]) -> dict[str, pd.DataFrame]:
         return dict(zip(cache_files, frames, strict=True))
 
 
+def _check_cached_eligibility(frames: dict[str, pd.DataFrame], universe: pd.DataFrame) -> None:
+    """Reject a contaminated feature history before any strategy or benchmark reads it."""
+    history = universe.groupby("symbol", sort=False)
+    for symbol, frame in frames.items():
+        eligible = _attach_pit_eligibility(frame, history.get_group(symbol))
+        if not eligible.all():
+            raise ValueError(
+                f"{symbol} cache contains {int((~eligible).sum())} rows outside the monthly "
+                "universe. Rebuild signals without --reuse-cache in a new cache directory."
+            )
+
+
 def _load_fold_frames(
     cache_frames: dict[str, pd.DataFrame],
     variant: str,
@@ -410,12 +423,7 @@ def main() -> None:
         changes["status"].eq("mapped")
     )
     changes = changes.loc[changes["mapped_industry_code"].notna()].copy()
-    universe = pd.read_csv(
-        args.pit_universe,
-        dtype={"symbol": "string", "trade_date": "string", "selected": "Int64"},
-    )
-    universe["trade_date"] = _dates(universe["trade_date"], errors="raise")
-    universe = universe.loc[universe["selected"].eq(1), ["symbol", "trade_date", "selected"]]
+    universe = load_monthly_universe(args.pit_universe)
     context = pd.read_parquet(args.industry_context)
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
@@ -475,6 +483,8 @@ def main() -> None:
     cache_files = {row["symbol"]: cache_dir / row["cache_file"] for row in evaluated}
     market_stages = _load_market_stages(args.market_benchmark)
     cache_frames = _load_cache_frames(cache_files)
+    if args.reuse_cache:
+        _check_cached_eligibility(cache_frames, universe)
     # Buy-and-hold ignores signals. Its frame contract still needs signal columns.
     benchmark_source = next(iter(variants))
     fold_rows: list[dict[str, Any]] = []

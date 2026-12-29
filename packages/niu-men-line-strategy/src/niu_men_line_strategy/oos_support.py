@@ -8,6 +8,8 @@ from typing import Literal
 
 import pandas as pd
 
+from .context import _eligibility_flags, _membership_events, _read_universe
+
 
 def dates(
     values: pd.Series,
@@ -53,21 +55,14 @@ def requested_symbols(universe: pd.DataFrame) -> list[str]:
     )
 
 
+def load_monthly_universe(path: Path) -> pd.DataFrame:
+    """Retain selected names and their first subsequent exclusion at each exit."""
+    return _membership_events(_read_universe(path, require_liquidity=False))
+
+
 def attach_pit_eligibility(data: pd.DataFrame, snapshots: pd.DataFrame) -> pd.Series:
-    left = pd.DataFrame({"date": data.index})
-    selected = (
-        pd.merge_asof(
-            left,
-            snapshots[["trade_date", "selected"]].rename(columns={"trade_date": "snapshot_date"}),
-            left_on="date",
-            right_on="snapshot_date",
-            direction="backward",
-            allow_exact_matches=False,
-        )["selected"]
-        .fillna(0)
-        .eq(1)
-    )
-    return pd.Series(selected.to_numpy(), index=data.index)
+    """Match one symbol's ordered membership events to the following sessions."""
+    return _eligibility_flags(data, snapshots)
 
 
 def attach_membership(data: pd.DataFrame, memberships: pd.DataFrame) -> pd.DataFrame:

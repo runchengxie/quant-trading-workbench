@@ -35,6 +35,7 @@ from niu_men_line_strategy.oos_support import (
 from niu_men_line_strategy.oos_support import (
     join_context as _join_context,
 )
+from niu_men_line_strategy.oos_support import load_monthly_universe
 from niu_men_line_strategy.oos_support import (
     parse_reset_bars_neighborhood as _parse_reset_bars_neighborhood,
 )
@@ -448,12 +449,7 @@ def main() -> None:
         changes["status"] == "mapped"
     )
     changes = changes.loc[changes["mapped_industry_code"].notna()].copy()
-    universe = pd.read_csv(
-        args.pit_universe,
-        dtype={"symbol": "string", "trade_date": "string", "selected": "Int64"},
-    )
-    universe["trade_date"] = _dates(universe["trade_date"], errors="raise")
-    universe = universe.loc[universe["selected"] == 1, ["symbol", "trade_date", "selected"]]
+    universe = load_monthly_universe(args.pit_universe)
     context = pd.read_parquet(args.industry_context)
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
