@@ -53,6 +53,7 @@ from niu_men_line_strategy.signals import StrategyConfig, build_signals
 from niu_men_line_strategy.walk_forward import WalkForwardConfig, walk_forward_folds
 
 _STATE: dict[str, Any] = {}
+_CACHE_SCOPE = "prepared_symbols.json"
 
 
 def _portfolio_variants(reset_bars: tuple[int, ...]) -> dict[str, StrategyConfig]:
@@ -208,8 +209,19 @@ def _reuse_cached_symbols(
     required.update(
         column for variant in variants for column in (f"entry__{variant}", f"exit__{variant}")
     )
+    scope = cache_dir / _CACHE_SCOPE
+    accepted = None
+    if scope.exists():
+        names = json.loads(scope.read_text(encoding="utf-8"))
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError("cache preparation incomplete. Rebuild without --reuse-cache.")
+        accepted = set(names)
+
     prepared: list[dict[str, Any]] = []
     for symbol in symbols:
+        if accepted is not None and symbol not in accepted:
+            prepared.append(_skip(symbol, "cache_not_prepared"))
+            continue
         path = cache_dir / f"{_safe_symbol(symbol)}.parquet"
         if not path.is_file():
             prepared.append(_skip(symbol, "cache_missing"))
@@ -449,6 +461,9 @@ def main() -> None:
     if args.reuse_cache:
         prepared = _reuse_cached_symbols(symbols, cache_dir, variants)
     else:
+        # Invalidate the previous selection before a worker can replace any partition.
+        # Leave this marker in place if preparation fails or gets interrupted.
+        (cache_dir / _CACHE_SCOPE).write_text("null\n", encoding="utf-8")
         init_args = (
             str(args.daily_clean_root),
             changes,
@@ -485,6 +500,10 @@ def main() -> None:
     cache_frames = _load_cache_frames(cache_files)
     if args.reuse_cache:
         _check_cached_eligibility(cache_frames, universe)
+    else:
+        (cache_dir / _CACHE_SCOPE).write_text(
+            json.dumps(sorted(cache_files)) + "\n", encoding="utf-8"
+        )
     # Buy-and-hold ignores signals. Its frame contract still needs signal columns.
     benchmark_source = next(iter(variants))
     fold_rows: list[dict[str, Any]] = []
@@ -576,12 +595,14 @@ def main() -> None:
             "market_benchmark": str(args.market_benchmark) if args.market_benchmark else None,
         },
         "protocol": {
-            "execution": "signals at t close, per-symbol next-bar open execution, shared cash and per-symbol risk caps",
+            "execution": "signals at t close, per-symbol next retained eligible open, shared cash and per-symbol risk caps",
+            "universe_rule": "latest complete snapshot strictly before each bar",
             "walk_forward": asdict(walk_config),
             "context_ready_rule": "sector_ma60 is non-null",
             "market_stage_rule": "CSI 300 trailing 63-day return: bull >= 5%, bear <= -5%, otherwise sideways, using data before test start",
             "backtest_config": asdict(backtest_config),
             "cache_reused": args.reuse_cache,
+            "cache_scope_recorded": (cache_dir / _CACHE_SCOPE).is_file(),
         },
         "variants": {name: asdict(config) for name, config in variants.items()},
         "coverage": {

@@ -278,6 +278,7 @@ def main() -> None:
         "protocol": {
             "event_definition": "baseline NML entry_signal true and sector-retreat filter true on the same close bar",
             "execution_reference": "next retained eligible bar open",
+            "universe_rule": "latest complete snapshot strictly before each bar",
             "forward_horizons_bars": list(horizons),
             "walk_forward": {
                 "train_bars": args.train_bars,
