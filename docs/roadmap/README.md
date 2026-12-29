@@ -108,7 +108,9 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 
 ### 组合回放（独立于行情部署）
 
-`packages/niu-men-line-strategy/src/niu_men_line_strategy/portfolio.py` 的 `run_portfolio_backtest` 维护共享现金和单标的风险上限。同包 `tests/test_portfolio.py` 覆盖次日开盘、涨停阻买和买入佣金。下次改动时，固定信号、行情和初始资金，用支持相同约束的引擎对照逐笔成交、费用、现金和持仓。信号与风险上限由策略维护。未解释差异、未验证调用方和恢复路径前，保留本地回放。
+2026 年 12 月 29 日，[共享现金测试](../../packages/niu-men-line-strategy/tests/test_shared_cash.py)用五个模拟交易日核对了本地组合与 [Core 账户](https://github.com/runchengxie/quant-backtest-engine/blob/dfdb095a3928d9458e4582f5bfa58275c4d13d00/packages/core/src/quant_backtest_core/backtest/account_events.py)。初始资金 10,000 元，每手 100 股，单边佣金千分之一，滑点为零。两笔买单各想买 600 股，按代码顺序分别买入 600 股和 300 股。第一只股票跌停，次日才卖出。两边逐笔核对持仓、待卖数量、现金和净值，金额绝对误差不超过 1e-8 元。总佣金 18.18 元，清仓后剩 10,161.82 元。
+
+工作台按信号计算数量，保留未成交的卖出意图。Core 对超出余额的订单直接拒绝。测试给 Core 指定成交和未成交时点，并在跌停当天保存和恢复账户。未安装 Core 时只运行本地对照。保留本地组合回放，后续接入前还要验证真实调用方如何传递订单、重试和恢复状态。
 
 ### M6：runtime cutover 已完成
 
