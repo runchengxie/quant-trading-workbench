@@ -53,11 +53,9 @@ pnpm export:charts -- \
 
 当前已提供 FastAPI 行情服务，支持 Alpaca 美股实时报价、美股日线和 1 分钟历史行情、WebSocket 推送，以及 Redis latest state/Pub/Sub/heartbeat 基础模块。Dashboard 仍以静态 `data.json` 作为首屏和降级数据。
 
-当前运行时收尾工作：
+[服务入口](../../apps/market-data-service/src/market_data_service/app.py)按 `REDIS_URL` 选择存储。未设置或值为空时使用进程内存。设置后，API 和 WebSocket 使用异步 Redis 客户端，启用的采集器使用独立的同步客户端写入报价和心跳。浏览器不直接访问行情供应商，静态快照不能标为实时行情。
 
-- API、collector 和 WebSocket 是否全部使用 Redis，需以 M5 runtime wiring 的合入状态为准。
-- Redis readiness、上游断线、重连和故障降级需要在真实运行环境验证。
-- 服务不会把静态快照描述成实时数据，也不会让浏览器直接访问行情供应商。
+故障恢复与部署的验收范围见[路线图 M5](../roadmap/README.md#m5完成实时行情运行时)。
 
 ## 相关文档
 

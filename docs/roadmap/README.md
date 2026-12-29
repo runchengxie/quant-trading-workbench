@@ -13,7 +13,7 @@
 | M2b | 跨策略快照契约 | 已完成 | `trading_research.strategy_snapshot.v1` 已落地，Niu Men 保留旧 wire adapter，R-Breaker 有 generic producer/consumer |
 | M3 | Python workspace 和 package 依赖 | 已完成 | 根 `uv.lock` 是唯一锁文件，成员通过 uv workspace 统一解析 |
 | M4 | 研究快照自动发布 | 已完成 | Niu Men publisher 与 R-Breaker artifact→generator→独立 snapshot PR 链路均已进入 `main`；R-Breaker 已完成一次真实 Tushare publication |
-| M5 | 实时行情服务 | 基础 Redis 集成已验证，故障恢复与部署验证待执行 | Redis 7 CI 已验证实际读写、旧报价拒写、心跳、Pub/Sub 和同步 collector 写入；Redis/provider 断线恢复、WebSocket 重连、readiness 和静态 fallback 故障验证仍未执行 |
+| M5 | 实时行情服务 | [测试与部署验收](#m5完成实时行情运行时) | 分别核对模拟故障、Redis 集成和跨进程恢复证据。 |
 | M6 | runtime cutover | 已完成 | 手动 authoritative run #38917305897 在 SHA `601819b9c574010da62ec626b427f230734a13c0` 上通过；Pages 与 Cloudflare Worker 均返回非空数据，`generatedAt` 为 2026-10-16。工作日 schedule 已设为 authoritative；本封闭实验不要求五天观察 |
 | M6b | legacy freeze / retirement | 已完成 | 两个旧仓库已冻结并归档；GitHub 代码搜索、本机 cron、落盘/已加载 systemd 单元和仓库 self-hosted runner 均未发现实际调用方。旧 `wu-t0` Worker 的 Workers 与预览入口已关闭；旧 GitHub Pages 页面按用户选择继续公开。新的 authoritative Worker 保持启用 |
 
@@ -85,7 +85,7 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 - CN/HK/US symbol 与 market metadata
 - 港股历史日线和近期分钟兼容层
 - Alpaca StockDataStream 美股实时采集
-- 当前单实例内存 QuoteStore
+- [进程内存与 Redis 存储选择](../capabilities/market-data-and-chart-export.md#实时行情服务)
 - `GET /v1/quotes/{symbol}` 与 WebSocket quote stream
 - Dashboard 实时价格 overlay、stale 标记和静态 fallback
 - Alpaca US daily/1-minute historical provider 与 `GET /v1/bars/{symbol}`
@@ -100,7 +100,7 @@ R-Breaker 已完成一次真实 Tushare publication，当前发布链路包括�
 1. **真实环境故障恢复验证**：Redis 7 CI 已覆盖读写、单调报价更新、心跳、Pub/Sub 和同步 collector 写入；仍需在集成环境覆盖 Redis loss、provider loss、reconnect、stale 和静态 fallback。
 2. **readiness 运行验证**：确认 API alive、Redis unavailable、collector stale 和 upstream stale 在部署环境中返回正确状态。
 3. **WebSocket Redis 验证**：确认 Redis snapshot bootstrap、Pub/Sub 更新、断线清理和重连行为。
-4. **进程边界**：collector 与 API 按批准设计拆分运行，避免把当前 Alpaca stream thread/event loop 与单个 async Redis client 不安全地跨线程共享。
+4. **进程边界**：核对采集器和 API 分进程运行时的连接、心跳与恢复。使用独立 Redis 客户端不能证明已分进程部署。
 
 静态 `data.json` 在 M5 完整稳定前继续是安全 fallback。
 

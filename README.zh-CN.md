@@ -87,11 +87,6 @@ uv run python scripts/package_share.py --output /tmp/quant-trading-workbench-sha
 
 ## 当前状态
 
-- M0 至 M4：已完成，已用真实行情发布一次 R-Breaker 快照
-- M5：代码和 yfinance 历史回退已完成。Redis 7 CI 已覆盖实际读写、单调报价更新、心跳、Pub/Sub 和 collector 写入；生产环境故障恢复与部署 readiness 检查仍待执行
-- M6：authoritative 切换已完成，部署 smoke 检查通过，工作日定时发布已启用。证据和回滚边界见[运行时切换手册](docs/operations/runtime-cutover.md)
-- M6b 已完成：两个旧仓库经过冻结和调用方审计后已归档，旧 Dashboard Worker 路由已关闭。历史 GitHub Pages 页面按用户选择继续公开
-
-详细状态以 [`docs/roadmap/README.md`](docs/roadmap/README.md) 为准。
+[路线图](docs/roadmap/README.md)记录 M4 快照发布证据和 M5 行情恢复验收进度。快照发布成功不能证明实时行情可以恢复。M6 部署证据和回滚条件见[运行时切换手册](docs/operations/runtime-cutover.md)。
 
 本项目用于策略研究和工程验证。历史数据和回测结果不代表未来收益，使用者需要自行评估交易风险。
