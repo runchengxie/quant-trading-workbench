@@ -109,6 +109,11 @@ def performance_metrics(
     }
 
 
+def _stop_reference_price(open_price: float, stop_price: float, *, pending: bool) -> float:
+    """Retry an already triggered sale at the open. Only a fresh stop uses its trigger."""
+    return open_price if pending else min(open_price, stop_price)
+
+
 def run_backtest(
     signals: pd.DataFrame,
     config: BacktestConfig | None = None,
@@ -167,7 +172,7 @@ def run_backtest(
         reason: str,
     ) -> None:
         nonlocal cash, units, entry_price, entry_time, entry_index
-        nonlocal entry_commission, stop_price
+        nonlocal entry_commission, stop_price, pending_exit, pending_stop
 
         exit_notional = units * fill_price
         exit_commission = exit_notional * commission_rate
@@ -193,6 +198,8 @@ def run_backtest(
         entry_index = -1
         entry_commission = 0.0
         stop_price = float("nan")
+        pending_exit = False
+        pending_stop = False
 
     for bar_index, (time, row) in enumerate(signals.iterrows()):
         open_price = float(row["open"])
@@ -213,7 +220,6 @@ def run_backtest(
                 fill_price=fill,
                 reason="smx_exit",
             )
-            pending_exit = False
         elif units > 0 and pending_exit:
             blocked_exits += 1
             blocked_smx_exits += 1
@@ -253,7 +259,7 @@ def run_backtest(
                 if not blocked_exit_today:
                     blocked_exits += 1
             else:
-                raw_stop_fill = min(open_price, stop_price)
+                raw_stop_fill = _stop_reference_price(open_price, stop_price, pending=pending_stop)
                 fill = raw_stop_fill * (1.0 - slippage_rate)
                 close_position(
                     time=time,
@@ -261,8 +267,6 @@ def run_backtest(
                     fill_price=fill,
                     reason="protective_stop",
                 )
-                pending_exit = False
-                pending_stop = False
 
         if units > 0 and bool(row["exit_signal"]):
             pending_exit = True

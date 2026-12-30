@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .backtest import BacktestConfig, performance_metrics
+from .backtest import BacktestConfig, _stop_reference_price, performance_metrics
 
 
 @dataclass(frozen=True)
@@ -291,7 +291,9 @@ def run_portfolio_backtest(
                         blocked_exit_today = True
                     blocked_stop_exits += 1
                 else:
-                    raw_stop_fill = min(open_price, position.stop_price)
+                    raw_stop_fill = _stop_reference_price(
+                        open_price, position.stop_price, pending=position.pending_stop
+                    )
                     close_position(symbol, date, raw_stop_fill, "protective_stop")
                     continue
 
