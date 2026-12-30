@@ -55,9 +55,9 @@ def build_portfolio_replay_inputs(
     """Build target-position replay inputs from a single-symbol signal frame.
 
     Signals observed on session ``t`` are represented as an entry or exit on
-    the next available session. An open position is liquidated on the final
-    session, matching the Niu Men engine's end-of-data behavior. The result is
-    suitable for ``portfolio_backtester.run_position_backtest`` when the
+    the next available session. A scheduled exit on the last session keeps
+    its regular exit price. A remaining position settles at the final price.
+    The result is suitable for ``portfolio_backtester.run_position_backtest`` when the
     caller selects ``entry_price`` and ``exit_price`` explicitly.
 
     This function does not recreate Niu Men's ATR sizing, protective stops, or
@@ -181,6 +181,12 @@ def build_portfolio_replay_inputs(
         "exit_price",
         *_OPTIONAL_PRICING_COLUMNS,
     ]
+    # An exit scheduled for the final open precedes end-of-data settlement.
+    signal_exit_on_last_bar = (
+        bool(period_records)
+        and period_records[-1]["exit_date"] == dates[-1]
+        and period_records[-1]["exit_reason"] == "exit_signal"
+    )
     pricing_records: list[dict[str, Any]] = []
     for position_index in range(len(work)):
         date = cast(pd.Timestamp, dates[position_index])
@@ -192,7 +198,7 @@ def build_portfolio_replay_inputs(
             "entry_price": float(row[entry_price_col]),
             "exit_price": float(row[exit_price_col]),
         }
-        if position_index == len(work) - 1:
+        if position_index == len(work) - 1 and not signal_exit_on_last_bar:
             record["exit_price"] = float(row[final_exit_price_col])
         for column in _OPTIONAL_PRICING_COLUMNS:
             if column in work.columns:
