@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from niu_men_line_strategy.backtest import BacktestConfig
+from niu_men_line_strategy.backtest import BacktestConfig, run_backtest
 from niu_men_line_strategy.portfolio import (
     run_equal_weight_buy_and_hold,
     run_portfolio_backtest,
@@ -37,6 +37,46 @@ def test_portfolio_uses_shared_cash_and_next_open_execution() -> None:
     assert result.trades[0].entry_time == pd.Timestamp("2026-01-02")
     assert result.metrics["position_count_max"] <= 2.0
     assert result.metrics["turnover"] > 0.0
+
+
+def test_signal_exit_counts_only_the_held_symbols_available_bars() -> None:
+    frame = _frame([True, False, False, False], [False, True, False, False])
+    sparse = frame.iloc[[0, 1, 3]]
+    other = _frame([False] * 4, [False] * 4)
+    config = BacktestConfig(initial_cash=100_000.0, lot_size=1.0)
+
+    trade = run_portfolio_backtest({"A": sparse, "B": other}, config).trades[0]
+    single = run_backtest(sparse, config).trades[0]
+
+    assert trade.exit_reason == single.exit_reason == "smx_exit"
+    assert trade.entry_time == frame.index[1]
+    assert trade.exit_time == frame.index[3]
+    assert trade.holding_bars == single.holding_bars == 1
+
+
+def test_signal_retry_counts_the_blocked_bar_and_the_sale_bar() -> None:
+    frame = _frame([True, False, False, False], [False, True, False, False])
+    frame["down_limit"] = [np.nan, np.nan, 102.0, np.nan]
+    config = BacktestConfig(initial_cash=100_000.0, lot_size=1.0)
+
+    trade = run_portfolio_backtest({"A": frame}, config).trades[0]
+    single = run_backtest(frame, config).trades[0]
+
+    assert trade.exit_reason == "smx_exit"
+    assert trade.exit_time == frame.index[3]
+    assert trade.holding_bars == single.holding_bars == 2
+
+
+def test_reentry_on_the_sale_bar_starts_a_new_count() -> None:
+    frame = _frame([True, True, False, False], [False, True, False, False])
+    frame.loc[frame.index[2], "low"] = 95.0
+    config = BacktestConfig(initial_cash=100_000.0, lot_size=1.0)
+
+    first, second = run_portfolio_backtest({"A": frame}, config).trades
+
+    assert first.exit_time == second.entry_time == second.exit_time == frame.index[2]
+    assert (first.exit_reason, first.holding_bars) == ("smx_exit", 1)
+    assert (second.exit_reason, second.holding_bars) == ("protective_stop", 0)
 
 
 def test_portfolio_blocks_limit_up_entry() -> None:

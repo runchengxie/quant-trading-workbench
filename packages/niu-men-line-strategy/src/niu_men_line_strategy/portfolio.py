@@ -228,7 +228,11 @@ def run_portfolio_backtest(
         for symbol in sorted(positions):
             position = positions[symbol]
             row = bars.get(symbol)
-            if row is None or not position.pending_exit:
+            if row is None:
+                continue
+            # Count this symbol's next bar before a pending sale can close it.
+            position.bars_held += 1
+            if not position.pending_exit:
                 continue
             open_price = row[0]
             if _limit_blocked(row[6], open_price):
@@ -279,8 +283,6 @@ def run_portfolio_backtest(
             row = bars.get(symbol)
             if row is None:
                 continue
-            if position.entry_time != date:
-                position.bars_held += 1
             open_price = row[0]
             low_price = row[2]
             if position.pending_stop or low_price <= position.stop_price:
