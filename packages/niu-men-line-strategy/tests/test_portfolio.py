@@ -92,6 +92,20 @@ def test_buy_and_hold_peak_counts_simultaneous_holdings() -> None:
     assert result.metrics["position_count_max"] == 2.0
 
 
+def test_buy_and_hold_skips_blocked_budgets_and_settles_single_bar_entries() -> None:
+    frame = _frame([False] * 4, [False] * 4)
+    blocked = frame.assign(up_limit=frame["open"])
+    one_bar = frame.iloc[2:3].assign(close=103.0)
+    config = BacktestConfig(initial_cash=20_400.0, lot_size=100.0)
+    result = run_equal_weight_buy_and_hold({"A": blocked, "B": one_bar}, config)
+
+    assert len(result.trades) == 1
+    assert result.trades[0].units == 100
+    assert result.equity_curve["cash"].tolist() == [20_400, 20_400, 20_500, 20_500]
+    assert result.equity_curve["position_count"].tolist() == [0, 0, 0, 0]
+    assert result.metrics["position_count_max"] == 0.0
+
+
 def test_portfolio_entry_commission_is_not_double_counted() -> None:
     result = run_portfolio_backtest(
         {"A": _frame([True, False, False, False], [False, False, True, False])},
