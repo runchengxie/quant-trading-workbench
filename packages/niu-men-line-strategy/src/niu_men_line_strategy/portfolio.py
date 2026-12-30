@@ -353,7 +353,8 @@ def run_equal_weight_buy_and_hold(
     slippage_rate = config.slippage_bps / 10_000.0
     symbols = sorted(frames)
     budget = config.initial_cash / len(symbols)
-    cash = float(config.initial_cash)
+    # Reserve equal budgets up front, but book each cash flow on its own date.
+    cash_by_date: dict[pd.Timestamp, float] = defaultdict(float)
     entries: dict[str, tuple[pd.Timestamp, float, float, float]] = {}
     for symbol in symbols:
         frame = frames[symbol]
@@ -369,12 +370,10 @@ def run_equal_weight_buy_and_hold(
         if units <= 0:
             continue
         commission = units * fill_price * commission_rate
-        cash -= units * fill_price + commission
+        cash_by_date[date] -= units * fill_price + commission
         entries[symbol] = (date, fill_price, units, commission)
 
-    entry_cash = cash
     dates = sorted(set().union(*(frame.index for frame in frames.values())))
-    exit_cash_by_date: dict[pd.Timestamp, float] = defaultdict(float)
     trades: list[PortfolioTrade] = []
     for symbol, (entry_date, entry_price, units, entry_commission) in entries.items():
         frame = frames[symbol]
@@ -382,7 +381,7 @@ def run_equal_weight_buy_and_hold(
         reference_exit = float(row["close"])
         exit_price = reference_exit * (1.0 - slippage_rate)
         exit_commission = units * exit_price * commission_rate
-        exit_cash_by_date[frame.index[-1]] += units * exit_price - exit_commission
+        cash_by_date[frame.index[-1]] += units * exit_price - exit_commission
         commission = entry_commission + exit_commission
         pnl = (exit_price - entry_price) * units - commission
         gross_pnl = (reference_exit - float(frame.iloc[0]["open"])) * units
@@ -409,11 +408,11 @@ def run_equal_weight_buy_and_hold(
 
     date_index = pd.DatetimeIndex(dates)
     cash_flows = pd.Series(
-        [exit_cash_by_date.get(date, 0.0) for date in date_index],
+        [cash_by_date.get(date, 0.0) for date in date_index],
         index=date_index,
         dtype=float,
     )
-    cash_curve = entry_cash + cash_flows.cumsum()
+    cash_curve = float(config.initial_cash) + cash_flows.cumsum()
     holding_columns: dict[str, pd.Series] = {}
     position_count = pd.Series(0.0, index=date_index)
     for symbol, (entry_date, _, units, _) in entries.items():
@@ -451,7 +450,7 @@ def run_equal_weight_buy_and_hold(
                 )
                 / config.initial_cash
             ),
-            "position_count_max": float(len(entries)),
+            "position_count_max": float(position_count.max()),
             "blocked_entry_count": float(len(frames) - len(entries)),
             "blocked_exit_day_count": 0.0,
             "blocked_smx_exit_day_count": 0.0,
