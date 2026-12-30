@@ -270,6 +270,27 @@ def test_portfolio_replay_payload_is_stable_and_json_serializable() -> None:
     )
 
 
+@pytest.mark.parametrize("exit_price_col", ["open", "low"])
+def test_exit_signal_on_penultimate_bar_keeps_the_regular_exit_price(exit_price_col: str) -> None:
+    signals = _signals().iloc[:4]
+    inputs = build_portfolio_replay_inputs(signals, "600000.SH", exit_price_col=exit_price_col)
+
+    assert inputs.periods.iloc[0]["exit_signal_date"] == signals.index[-2]
+    assert inputs.periods.iloc[0]["exit_date"] == signals.index[-1]
+    assert inputs.periods.iloc[0]["exit_reason"] == "exit_signal"
+    assert inputs.pricing.iloc[-1]["exit_price"] == signals.iloc[-1][exit_price_col]
+    assert inputs.to_payload()["pricing"][-1]["exit_price"] == signals.iloc[-1][exit_price_col]
+
+
+def test_last_bar_entry_settles_at_the_configured_final_price() -> None:
+    signals = _signals().iloc[:2]
+    inputs = build_portfolio_replay_inputs(signals, "600000.SH", final_exit_price_col="high")
+
+    assert inputs.periods.iloc[0]["entry_date"] == signals.index[-1]
+    assert inputs.periods.iloc[0]["exit_reason"] == "end_of_data"
+    assert inputs.pricing.iloc[-1]["exit_price"] == signals.iloc[-1]["high"]
+
+
 def test_portfolio_replay_adapter_rejects_invalid_inputs() -> None:
     signals = _signals()
 
@@ -302,3 +323,24 @@ def test_portfolio_backtester_optional_integration() -> None:
     )
 
     assert result.summary["periods"] == 2
+
+
+def test_optional_replay_preserves_the_target_weight_and_final_signal_price() -> None:
+    if importlib.util.find_spec("portfolio_backtester") is None:
+        pytest.skip("portfolio-backtester is not installed in this environment")
+    import portfolio_backtester
+
+    inputs = build_portfolio_replay_inputs(_signals().iloc[:4], "600000.SH", weight=0.15)
+    result = portfolio_backtester.run_position_backtest(
+        positions=inputs.positions,
+        pricing=inputs.pricing,
+        periods=inputs.periods,
+        config=portfolio_backtester.PositionBacktestConfig(
+            price_col="close",
+            entry_price_col="entry_price",
+            exit_price_col="exit_price",
+            preserve_gross_exposure=True,
+        ),
+    )
+
+    assert result.net_returns["net_return"].item() == pytest.approx(0.15 * (10.8 / 10.5 - 1))

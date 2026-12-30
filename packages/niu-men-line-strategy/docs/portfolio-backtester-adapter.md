@@ -11,7 +11,13 @@ It emits three tables:
 - `pricing`: close prices plus explicit entry and exit price columns and any
   available `tradable`, `up_limit`, and `down_limit` columns
 
-Example:
+An exit signal from the penultimate bar uses `exit_price_col` on the last
+bar (the open by default). If the position is still open after those orders,
+`end_of_data` uses `final_exit_price_col` (the close by default). This
+includes an entry on the final bar. The timing follows the supplied rows,
+so a missing session can delay either signal.
+
+The following example keeps the requested 15% weight in the replay.
 
 ```python
 from portfolio_backtester import PositionBacktestConfig, run_position_backtest
@@ -27,13 +33,16 @@ result = run_position_backtest(
         price_col="close",
         entry_price_col="entry_price",
         exit_price_col="exit_price",
+        preserve_gross_exposure=True,
     ),
 )
 ```
 
-This is a portfolio replay integration boundary, not a replacement for the
-Niu Men event-driven engine. ATR-based position sizing, protective stops,
-price-limit blocking, and retry state remain in `run_backtest`. The adapter
-does not infer those rules from a target-position schedule. The optional
-integration test runs when `portfolio-backtester` is installed; the core Niu
-Men package does not acquire a cross-repository runtime dependency.
+The default weight normalization can turn a single 15% target into a fully
+invested position. The example uses a backend that supports
+`preserve_gross_exposure`. Check this option on older installations.
+
+The target schedule does not implement ATR sizing, protective stops, blocked
+orders or retries. Those remain in `run_backtest` and `run_portfolio_backtest`.
+The optional integration test runs with the `portfolio_backtester` import
+available. The Niu Men package has no required dependency on that backend.
