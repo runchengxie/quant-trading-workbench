@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 from niu_men_line_strategy.backtest import BacktestConfig
@@ -62,6 +63,33 @@ def test_equal_weight_buy_and_hold_has_one_trade_per_entry() -> None:
     assert result.metrics["trade_count"] == 1.0
     assert result.equity_curve.iloc[0]["position_count"] == 1.0
     assert result.equity_curve.iloc[-1]["equity"] > result.equity_curve.iloc[0]["equity"]
+
+
+def test_buy_and_hold_debits_only_on_the_first_available_bar_per_symbol() -> None:
+    frame = _frame([False] * 4, [False] * 4)
+    config = BacktestConfig(initial_cash=10_000.0, lot_size=10.0, commission_bps=100.0)
+    result = run_equal_weight_buy_and_hold({"A": frame.iloc[:2], "B": frame.iloc[2:]}, config)
+
+    # Each symbol gets a 5,000 budget. Forty shares fit with a 1% fee per side.
+    assert [trade.units for trade in result.trades] == [40, 40]
+    assert result.trades[1].entry_time == frame.index[2]
+    np.testing.assert_allclose(
+        result.equity_curve["cash"], [5960.0, 9959.6, 5838.8, 9917.6], atol=1e-9, rtol=0
+    )
+    np.testing.assert_allclose(
+        result.equity_curve["equity"], [9960.0, 9959.6, 9918.8, 9917.6], atol=1e-9, rtol=0
+    )
+    assert result.equity_curve["position_count"].tolist() == [1, 0, 1, 0]
+
+
+def test_buy_and_hold_peak_counts_simultaneous_holdings() -> None:
+    frame = _frame([False] * 4, [False] * 4)
+    frames = {"A": frame.iloc[:3], "B": frame.iloc[1:3], "C": frame.iloc[2:]}
+    result = run_equal_weight_buy_and_hold(frames)
+
+    assert len(result.trades) == 3
+    assert result.equity_curve["position_count"].tolist() == [1, 2, 1, 0]
+    assert result.metrics["position_count_max"] == 2.0
 
 
 def test_portfolio_entry_commission_is_not_double_counted() -> None:
