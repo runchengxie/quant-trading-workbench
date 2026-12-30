@@ -33,6 +33,7 @@ from niu_men_line_strategy.oos_support import (
 from niu_men_line_strategy.oos_support import (
     join_context as _join_context,
 )
+from niu_men_line_strategy.oos_support import load_monthly_universe
 from niu_men_line_strategy.oos_support import (
     parse_reset_bars_neighborhood as _parse_reset_bars_neighborhood,
 )
@@ -52,6 +53,7 @@ from niu_men_line_strategy.signals import StrategyConfig, build_signals
 from niu_men_line_strategy.walk_forward import WalkForwardConfig, walk_forward_folds
 
 _STATE: dict[str, Any] = {}
+_CACHE_SCOPE = "prepared_symbols.json"
 
 
 def _portfolio_variants(reset_bars: tuple[int, ...]) -> dict[str, StrategyConfig]:
@@ -193,7 +195,6 @@ def _reuse_cached_symbols(
 ) -> list[dict[str, Any]]:
     """Reuse a previously completed cache after checking its signal columns."""
 
-    cache_files = {path.stem: path for path in cache_dir.glob("*.parquet")}
     required = {
         "date",
         "open",
@@ -208,10 +209,21 @@ def _reuse_cached_symbols(
     required.update(
         column for variant in variants for column in (f"entry__{variant}", f"exit__{variant}")
     )
+    scope = cache_dir / _CACHE_SCOPE
+    accepted = None
+    if scope.exists():
+        names = json.loads(scope.read_text(encoding="utf-8"))
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError("cache preparation incomplete. Rebuild without --reuse-cache.")
+        accepted = set(names)
+
     prepared: list[dict[str, Any]] = []
     for symbol in symbols:
-        path = cache_files.get(_safe_symbol(symbol))
-        if path is None:
+        if accepted is not None and symbol not in accepted:
+            prepared.append(_skip(symbol, "cache_not_prepared"))
+            continue
+        path = cache_dir / f"{_safe_symbol(symbol)}.parquet"
+        if not path.is_file():
             prepared.append(_skip(symbol, "cache_missing"))
             continue
         columns = set(pq.ParquetFile(path).schema.names)
@@ -299,17 +311,29 @@ def _trade_rows(
     ]
 
 
-def _read_cache_frame(path: Path) -> tuple[str, pd.DataFrame]:
+def _read_cache_frame(path: Path) -> pd.DataFrame:
     frame = pd.read_parquet(path)
     frame["date"] = pd.to_datetime(frame["date"])
-    return path.stem, frame.set_index("date").sort_index()
+    return frame.set_index("date").sort_index()
 
 
-def _load_cache_frames(cache_files: list[Path]) -> dict[str, pd.DataFrame]:
-    """Load each cached symbol once so variants reuse the same input bars."""
-
+def _load_cache_frames(cache_files: dict[str, Path]) -> dict[str, pd.DataFrame]:
+    """Keep the original symbols and read only this run's accepted files."""
     with ThreadPoolExecutor(max_workers=8) as pool:
-        return dict(pool.map(_read_cache_frame, cache_files))
+        frames = pool.map(_read_cache_frame, cache_files.values())
+        return dict(zip(cache_files, frames, strict=True))
+
+
+def _check_cached_eligibility(frames: dict[str, pd.DataFrame], universe: pd.DataFrame) -> None:
+    """Reject a contaminated feature history before any strategy or benchmark reads it."""
+    history = universe.groupby("symbol", sort=False)
+    for symbol, frame in frames.items():
+        eligible = _attach_pit_eligibility(frame, history.get_group(symbol))
+        if not eligible.all():
+            raise ValueError(
+                f"{symbol} cache contains {int((~eligible).sum())} rows outside the monthly "
+                "universe. Rebuild signals without --reuse-cache in a new cache directory."
+            )
 
 
 def _load_fold_frames(
@@ -386,10 +410,12 @@ def main() -> None:
     )
     reset_values = _parse_reset_bars_neighborhood(args.reset_bars_neighborhood)
     variants = _portfolio_variants(reset_values)
-    if args.variants:
+    if args.variants is not None:
         requested_variants = tuple(
             value.strip() for value in args.variants.split(",") if value.strip()
         )
+        if not requested_variants:
+            raise ValueError("select at least one portfolio variant")
         unknown = sorted(set(requested_variants).difference(variants))
         if unknown:
             raise ValueError(f"unknown portfolio variants: {', '.join(unknown)}")
@@ -409,16 +435,14 @@ def main() -> None:
         changes["status"].eq("mapped")
     )
     changes = changes.loc[changes["mapped_industry_code"].notna()].copy()
-    universe = pd.read_csv(
-        args.pit_universe,
-        dtype={"symbol": "string", "trade_date": "string", "selected": "Int64"},
-    )
-    universe["trade_date"] = _dates(universe["trade_date"], errors="raise")
-    universe = universe.loc[universe["selected"].eq(1), ["symbol", "trade_date", "selected"]]
+    universe = load_monthly_universe(args.pit_universe)
     context = pd.read_parquet(args.industry_context)
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
     symbols = _requested_symbols(universe)
+    # Reject ambiguous names before parallel preparation can overwrite another asset.
+    if len({_safe_symbol(symbol).casefold() for symbol in symbols}) != len(symbols):
+        raise ValueError("cache name collision between requested symbols")
     backtest_config = BacktestConfig(
         commission_bps=args.commission_bps,
         slippage_bps=args.slippage_bps,
@@ -437,6 +461,9 @@ def main() -> None:
     if args.reuse_cache:
         prepared = _reuse_cached_symbols(symbols, cache_dir, variants)
     else:
+        # Invalidate the previous selection before a worker can replace any partition.
+        # Leave this marker in place if preparation fails or gets interrupted.
+        (cache_dir / _CACHE_SCOPE).write_text("null\n", encoding="utf-8")
         init_args = (
             str(args.daily_clean_root),
             changes,
@@ -468,15 +495,23 @@ def main() -> None:
 
     evaluated = [row for row in prepared if row["status"] == "evaluated"]
     skipped = [row for row in prepared if row["status"] == "skipped"]
-    cache_files = sorted(cache_dir.glob("*.parquet"))
+    cache_files = {row["symbol"]: cache_dir / row["cache_file"] for row in evaluated}
     market_stages = _load_market_stages(args.market_benchmark)
     cache_frames = _load_cache_frames(cache_files)
+    if args.reuse_cache:
+        _check_cached_eligibility(cache_frames, universe)
+    else:
+        (cache_dir / _CACHE_SCOPE).write_text(
+            json.dumps(sorted(cache_files)) + "\n", encoding="utf-8"
+        )
+    # Buy-and-hold ignores signals. Its frame contract still needs signal columns.
+    benchmark_source = next(iter(variants))
     fold_rows: list[dict[str, Any]] = []
     trade_rows: list[dict[str, Any]] = []
     equity_rows: list[dict[str, Any]] = []
     for fold_id, fold in enumerate(folds):
         market_stage = _stage_for_fold(market_stages, fold.test_start)
-        base_frames = _load_fold_frames(cache_frames, "nml_baseline", fold, require_entry=False)
+        base_frames = _load_fold_frames(cache_frames, benchmark_source, fold, require_entry=False)
         if base_frames:
             result = run_equal_weight_buy_and_hold(base_frames, backtest_config)
             fold_rows.append(
@@ -560,12 +595,14 @@ def main() -> None:
             "market_benchmark": str(args.market_benchmark) if args.market_benchmark else None,
         },
         "protocol": {
-            "execution": "signals at t close, per-symbol next-bar open execution, shared cash and per-symbol risk caps",
+            "execution": "signals at t close, per-symbol next retained eligible open, shared cash and per-symbol risk caps",
+            "universe_rule": "latest complete snapshot strictly before each bar",
             "walk_forward": asdict(walk_config),
             "context_ready_rule": "sector_ma60 is non-null",
             "market_stage_rule": "CSI 300 trailing 63-day return: bull >= 5%, bear <= -5%, otherwise sideways, using data before test start",
             "backtest_config": asdict(backtest_config),
             "cache_reused": args.reuse_cache,
+            "cache_scope_recorded": (cache_dir / _CACHE_SCOPE).is_file(),
         },
         "variants": {name: asdict(config) for name, config in variants.items()},
         "coverage": {

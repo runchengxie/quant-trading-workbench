@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from run_industry_context_oos import (
 )
 
 from niu_men_line_strategy.data import load_tushare_daily_clean
+from niu_men_line_strategy.oos_support import load_monthly_universe
 from niu_men_line_strategy.signals import StrategyConfig, build_signals
 from niu_men_line_strategy.walk_forward import WalkForwardConfig, walk_forward_folds
 
@@ -176,12 +178,7 @@ def main() -> None:
     )
     changes = changes.loc[changes["mapped_industry_code"].notna()].copy()
 
-    universe = pd.read_csv(
-        args.pit_universe,
-        dtype={"symbol": "string", "trade_date": "string", "selected": "Int64"},
-    )
-    universe["trade_date"] = _dates(universe["trade_date"], errors="raise")
-    universe = universe.loc[universe["selected"] == 1, ["symbol", "trade_date", "selected"]]
+    universe = load_monthly_universe(args.pit_universe)
     context = pd.read_parquet(args.industry_context)
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
@@ -230,6 +227,24 @@ def main() -> None:
                 print(f"processed {index}/{len(symbols)}", flush=True)
 
     events = pd.DataFrame([row for result in results for row in result.get("rows", [])])
+    if events.empty:
+        # A valid no-event study still has a readable CSV and missing forward statistics.
+        events = pd.DataFrame(
+            columns=[
+                "symbol",
+                "event_date",
+                "entry_date",
+                "fold_id",
+                "industry_code",
+                "sector_close",
+                "sector_ma20",
+                "sector_ma60",
+                "entry_open",
+                *(f"forward_return_{horizon}d" for horizon in horizons),
+            ]
+        )
+    evaluated = sum(result["status"] == "evaluated" for result in results)
+    skipped = Counter(result["skip_reason"] for result in results if result["status"] == "skipped")
     stem = f"niu_men_industry_filter_events_{args.mapping_confidence}_{args.generated_at}"
     events.to_csv(args.report_dir / f"{stem}.csv", index=False)
     summary_rows: list[dict[str, Any]] = []
@@ -262,7 +277,8 @@ def main() -> None:
         "mapping_confidence": args.mapping_confidence,
         "protocol": {
             "event_definition": "baseline NML entry_signal true and sector-retreat filter true on the same close bar",
-            "execution_reference": "next trading bar open",
+            "execution_reference": "next retained eligible bar open",
+            "universe_rule": "latest complete snapshot strictly before each bar",
             "forward_horizons_bars": list(horizons),
             "walk_forward": {
                 "train_bars": args.train_bars,
@@ -271,12 +287,18 @@ def main() -> None:
                 "fold_count": len(folds),
             },
         },
+        "coverage": {
+            "requested_symbols": len(symbols),
+            "evaluated_symbols": evaluated,
+            "skipped_symbols": sum(skipped.values()),
+            "skip_reasons": dict(skipped),
+        },
         "inputs": {
-            "stock_pool": "${DATA_PLATFORM_ROOT}/assets/universe/a_share_all_full_by_date.csv",
-            "industry_changes": "${DATA_PLATFORM_ROOT}/assets/tushare/a_share/industry_changes/a_share_all_industry_changes_sw2021_l3_20260708/data/part.parquet",
-            "industry_audit": "${DATA_PLATFORM_ROOT}/assets/tushare/etf/reference/sw2021_l3_etf_mapping_audit_20260825.csv",
-            "industry_context": "${DATA_PLATFORM_ROOT}/assets/tushare/etf/reference/industry_etf_context_composite_expanded_20260825.parquet",
-            "daily_clean_root": "${DATA_PLATFORM_ROOT}/assets/tushare/a_share/daily/a_share_all_20150101_20260824_daily_clean",
+            "stock_pool": str(args.pit_universe),
+            "industry_changes": str(args.industry_changes),
+            "industry_audit": str(args.industry_audit),
+            "industry_context": str(args.industry_context),
+            "daily_clean_root": str(args.daily_clean_root),
         },
         "outputs": {
             "events": str(args.report_dir / f"{stem}.csv"),
@@ -285,7 +307,8 @@ def main() -> None:
         "event_count": len(events),
         "symbol_count": int(events["symbol"].nunique()) if not events.empty else 0,
         "quality_checks": {
-            "event_definition_reconciles": True,
+            "symbols_evaluated": evaluated > 0,
+            "event_definition_reconciles": evaluated > 0,
             "forward_return_columns_present": all(
                 f"forward_return_{horizon}d" in events.columns for horizon in horizons
             ),

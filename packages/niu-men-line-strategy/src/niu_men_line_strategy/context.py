@@ -11,21 +11,60 @@ def _as_trade_dates(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values.astype("string"), format="%Y%m%d", errors="raise")
 
 
-def load_point_in_time_universe(path: str | Path) -> pd.DataFrame:
-    """Load the monthly point-in-time universe snapshots supplied by the platform."""
-
+def _read_universe(path: str | Path, *, require_liquidity: bool) -> pd.DataFrame:
     data = pd.read_csv(path, dtype={"symbol": "string", "trade_date": "string"})
-    required = {"trade_date", "symbol", "liq_metric", "selected"}
+    required = {"trade_date", "symbol", "selected"}
+    if require_liquidity:
+        required.add("liq_metric")
     missing = sorted(required.difference(data.columns))
     if missing:
         raise ValueError(f"universe is missing columns: {', '.join(missing)}")
     data = data.copy()
     data["trade_date"] = _as_trade_dates(data["trade_date"])
+    if data["trade_date"].isna().any() or data["symbol"].fillna("").str.strip().eq("").any():
+        raise ValueError("universe requires a date and symbol on every row")
     if data.duplicated(["trade_date", "symbol"]).any():
         raise ValueError("universe contains duplicate trade_date/symbol rows")
     if not data["selected"].isin([0, 1]).all():
         raise ValueError("universe selected must contain only 0 or 1")
     return data.sort_values(["trade_date", "symbol"]).reset_index(drop=True)
+
+
+def load_point_in_time_universe(path: str | Path) -> pd.DataFrame:
+    """Load the monthly point-in-time universe snapshots supplied by the platform."""
+    return _read_universe(path, require_liquidity=True)
+
+
+def _membership_events(universe: pd.DataFrame, *, symbol: str | None = None) -> pd.DataFrame:
+    """Add one exit at the first complete snapshot that omits a previously selected name."""
+    calendar = universe["trade_date"].drop_duplicates().sort_values()
+    next_date = calendar.set_axis(calendar).shift(-1)
+    selected = universe["selected"].eq(1)
+    if symbol is not None:
+        selected &= universe["symbol"].eq(symbol)
+    entries = universe.loc[selected, ["symbol", "trade_date", "selected"]].sort_values("trade_date")
+    following = entries["trade_date"].map(next_date)
+    next_seen = entries.groupby("symbol", sort=False)["trade_date"].shift(-1)
+    removed = following.notna() & following.ne(next_seen)
+    exits = entries.loc[removed].assign(trade_date=following.loc[removed], selected=0)
+    return pd.concat([entries, exits], ignore_index=True).sort_values(["trade_date", "symbol"])
+
+
+def _eligibility_flags(data: pd.DataFrame, snapshots: pd.DataFrame) -> pd.Series:
+    if not isinstance(data.index, pd.DatetimeIndex):
+        raise TypeError("data index must be a DatetimeIndex")
+    if snapshots.empty:
+        return pd.Series(False, index=data.index)
+    history = snapshots[["trade_date", "selected"]].copy()
+    history["trade_date"] = history["trade_date"].astype(data.index.dtype)
+    latest = pd.merge_asof(
+        pd.DataFrame({"trade_date": data.index}),
+        history,
+        on="trade_date",
+        direction="backward",
+        allow_exact_matches=False,
+    )
+    return pd.Series(latest["selected"].eq(1).fillna(False).to_numpy(dtype=bool), index=data.index)
 
 
 def attach_point_in_time_eligibility(
@@ -41,27 +80,9 @@ def attach_point_in_time_eligibility(
     intentional anti-look-ahead protection.
     """
 
-    if not isinstance(data.index, pd.DatetimeIndex):
-        raise TypeError("data index must be a DatetimeIndex")
-    symbol_rows = universe.loc[
-        (universe["symbol"] == symbol) & (universe["selected"] == 1),
-        ["trade_date", "selected"],
-    ].sort_values("trade_date")
-    left = pd.DataFrame({"date": data.index})
-    eligible = (
-        pd.merge_asof(
-            left,
-            symbol_rows.rename(columns={"trade_date": "snapshot_date"}),
-            left_on="date",
-            right_on="snapshot_date",
-            direction="backward",
-            allow_exact_matches=False,
-        )["selected"]
-        .fillna(0)
-        .eq(1)
-    )
+    timeline = _membership_events(universe, symbol=symbol)
     result = data.copy()
-    result["pit_eligible"] = eligible.to_numpy()
+    result["pit_eligible"] = _eligibility_flags(data, timeline)
     return result
 
 

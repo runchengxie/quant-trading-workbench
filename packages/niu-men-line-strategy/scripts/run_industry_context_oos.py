@@ -35,6 +35,7 @@ from niu_men_line_strategy.oos_support import (
 from niu_men_line_strategy.oos_support import (
     join_context as _join_context,
 )
+from niu_men_line_strategy.oos_support import load_monthly_universe
 from niu_men_line_strategy.oos_support import (
     parse_reset_bars_neighborhood as _parse_reset_bars_neighborhood,
 )
@@ -448,12 +449,7 @@ def main() -> None:
         changes["status"] == "mapped"
     )
     changes = changes.loc[changes["mapped_industry_code"].notna()].copy()
-    universe = pd.read_csv(
-        args.pit_universe,
-        dtype={"symbol": "string", "trade_date": "string", "selected": "Int64"},
-    )
-    universe["trade_date"] = _dates(universe["trade_date"], errors="raise")
-    universe = universe.loc[universe["selected"] == 1, ["symbol", "trade_date", "selected"]]
+    universe = load_monthly_universe(args.pit_universe)
     context = pd.read_parquet(args.industry_context)
     context["trade_date"] = pd.to_datetime(context["trade_date"])
     context = context.loc[context["sector_ma60"].notna()].copy()
@@ -602,9 +598,9 @@ def main() -> None:
         "reset_bars_neighborhood": list(reset_bars_neighborhood),
         "cost_scenarios": cost_scenarios,
         "calendar_folds": args.calendar_folds,
-        "point_in_time_rule": "monthly universe snapshot becomes eligible on the following trading bar",
+        "point_in_time_rule": "latest complete snapshot strictly before each bar",
         "context_ready_rule": "sector_ma60 is non-null",
-        "timing": "signals at t close, entries/exits at t+1 open, limit-up/down open fills blocked",
+        "timing": "signals at close, next retained eligible open, limit-up/down open fills blocked",
         "backtest_config": asdict(backtest_config),
         "walk_forward_config": asdict(walk_config),
         "min_bars": args.min_bars,

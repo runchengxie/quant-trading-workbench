@@ -29,7 +29,18 @@ Where available, skip rows and evaluated fold rows include:
 
 The explicit skip reasons include `no_industry_history`, `no_raw_bars`, `no_mapped_industry_bars`, and `no_pit_eligible_bars`, followed by the existing `insufficient_context_ready_bars` and `no_walk_forward_fold` conditions where applicable.
 
-This changes coverage accounting for a rerun when unmapped PIT-universe symbols exist. It does not change evaluated-symbol strategy logic, signal timing, or baseline parameters.
+The denominator change alone preserves the baseline parameters. The snapshot fix below can change eligibility and subsequent rolling signals.
+
+## Monthly pool and cache scope
+
+Supply complete snapshots to all three studies. For each bar the latest strictly earlier snapshot decides membership. A missing name or an explicit zero removes the name until the next effective selection. An empty snapshot needs at least one explicit zero to preserve its date. Check the expected calendar separately. A missing snapshot or an unrecorded end date cannot be detected from positive rows alone.
+
+- The portfolio runner loads only evaluated symbols, preserves their original names and rejects ambiguous cache filenames. Buy and hold uses the first requested variant's bars and ignores its signals. An explicit empty variant list is an error.
+- A new preparation writes `null` to `prepared_symbols.json` before starting the workers. A successful load replaces it with the accepted names. On reuse an incomplete list stops the run. A name absent from the list gets `cache_not_prepared`. A missing partition gets `cache_missing`. Files left by other runs stay on disk. The manifest reports `protocol.cache_scope_recorded` so readers can identify legacy caches without this list.
+- On reuse an excluded date in any accepted file stops the run before portfolio evaluation. Changing the pool can change later rolling features. Use a fresh directory and rebuild without `--reuse-cache`. Reuse still requires a verified source version and matching signal settings. The checks cannot detect every missing bar, a stale price for an allowed date or an incorrect label. Use one writer per directory.
+- The industry event study records the input paths it received. Check `coverage` and `quality_checks.symbols_evaluated` to distinguish a zero-event study from an empty sample. Both produce event headers and an aggregate count of zero. Forward statistics stay missing. Keep reports containing local paths private.
+
+Execution and event horizons count retained bars per symbol. For example, an order after the last eligible close can reach the next retained open after a long absence. The study supplies no independent execution or valuation record for the gap. Separate the trading calendar from screening and specify how to handle pending orders and existing positions before drawing next-session conclusions from those cases. Historical reports require a new run for comparison.
 
 ## Limit-lock attribution
 
