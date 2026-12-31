@@ -2,20 +2,6 @@ name: Dashboard pull request quality
 
 on:
   pull_request:
-    paths:
-      - "apps/dashboard/**"
-      - "apps/market-data-service/**"
-      - "packages/api-client/**"
-      - "packages/research-core/**"
-      - "packages/niu-men-line-strategy/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "pyproject.toml"
-      - "scripts/**"
-      - "tests/**"
-      - "uv.lock"
-      - ".github/workflows/pr-ci.yml"
   workflow_dispatch:
 
 permissions:
